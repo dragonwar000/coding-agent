@@ -211,6 +211,7 @@ bash install.sh <dự án> --vendor claude           # ép vendor (claude, codex
 bash install.sh <dự án> --uninstall [--keep-core] # gỡ: hook của coding-agent, CI, bản copy package
 bash install.sh <dự án> --clean                   # gỡ rồi cài lại
 bash install.sh <dự án> --link <checkout>/src      # live link: package là symlink tới checkout, không copy
+bash install.sh <dự án> --no-skills               # không tải skill ghim trong manifest (xem "Skill ghim theo commit")
 ```
 
 ### Live link mode
@@ -253,8 +254,11 @@ Installer thực hiện, theo thứ tự:
 3. Chép package vào `harness/coding-agent/src/coding_agent`. Bản đã cài chỉ được thay khi còn dấu harness; bản cũ vào `.coding-agent/backups/`. Thư mục không có dấu bị từ chối.
 4. Ghi `integration.yaml` nếu dự án chưa có. Manifest có sẵn không bao giờ bị ghi đè.
 5. Merge hook vào `.claude/settings.json` và `.codex/hooks.json`: giữ hook và cài đặt của bạn, thay hook cũ của coding-agent, và giữ file `.bak`.
-6. Ghi CI gate `.github/workflows/coding-agent.yml` nếu chưa có file này. Thêm `--no-ci` để bỏ qua.
-7. Verify: chạy gate, và chạy đúng lệnh hook trong `settings.json` với payload mẫu (orca-guard phải chặn status sai, prompt-reset phải thoát 0). Thêm `--no-verify` để bỏ qua.
+6. Tải các skill khai trong `skills:` của manifest, đúng commit đã ghim, và chép vào `.claude/skills/<tên>/` (Claude Code)
+   và `.agents/skills/<tên>/` (Codex) cho các vendor ở bước 2. Lỗi mạng chỉ là một dòng cảnh báo, cài vẫn tiếp. Thêm
+   `--no-skills` để bỏ qua. Xem "Skill ghim theo commit".
+7. Ghi CI gate `.github/workflows/coding-agent.yml` nếu chưa có file này. Thêm `--no-ci` để bỏ qua.
+8. Verify: chạy gate, và chạy đúng lệnh hook trong `settings.json` với payload mẫu (orca-guard phải chặn status sai, prompt-reset phải thoát 0). Thêm `--no-verify` để bỏ qua.
 
 Cài lại là an toàn: lệnh giống nhau cho cùng kết quả. Gỡ giữ nguyên `integration.yaml` và mọi hook của bạn.
 
@@ -313,6 +317,92 @@ update_check:
 
 Tắt: đặt `mode: "off"` cho hook `update-check` rồi chạy lại lệnh cài (hoặc `PYTHONPATH=harness/coding-agent/src python3 -m coding_agent.gen --apply`), hoặc
 đặt biến môi trường `CODING_AGENT_UPDATE_CHECK=off` (nhận `off`, `0`, `false`, `no`) cho phiên.
+
+### Skill ghim theo commit
+
+Installer cài kèm các Agent Skill khai trong khối `skills:` của `integration.yaml`. Skill **không nằm trong repo này**:
+lúc cài, installer tải đúng một commit đã ghim của repo nguồn rồi chép thư mục skill vào dự án. Bản mặc định có một
+skill, **diagram-design** (vẽ sơ đồ dạng HTML/SVG).
+
+```yaml
+skills:
+  - name: diagram-design        # tên thư mục cài: .claude/skills/diagram-design
+    repo: https://github.com/cathrynlavery/diagram-design.git
+    commit: 795eec47fd376e5dda0b9e056a49520060cd2f13   # SHA đầy đủ 40 ký tự; không nhận nhánh hay tag
+    path: skills/diagram-design # thư mục skill trong repo đó (chứa SKILL.md)
+    host: [claude_code, codex]  # mặc định cả hai
+    enabled: true
+    licenses: [LICENSE, THIRD_PARTY_LICENSES.md]   # file của repo, chép cạnh SKILL.md
+```
+
+Khối này phải nằm **trước** `hooks:` (`--add-new-hooks` chỉ nối hook vào cuối file). Manifest kiểm chặt lúc nạp: `commit`
+phải là SHA đầy đủ chữ thường; `path` và `licenses` là đường dẫn tương đối, không `..`, không `/` đầu, không `\`, không
+`.git`; `name` là một tên thư mục; `repo` là URL git (`https://`, `git@host:`, `ssh://git@`, `file:///`) không chứa user
+hay token.
+
+Skill vào đâu:
+
+| Host | Thư mục trong dự án | Nguồn |
+| --- | --- | --- |
+| Claude Code | `.claude/skills/<tên>/` | tài liệu skill của Claude Code (code.claude.com/docs/en/skills) |
+| Codex | `.agents/skills/<tên>/` | OpenAI "Build skills" (learn.chatgpt.com/docs/build-skills): Codex quét `.agents/skills` từ thư mục làm việc lên tới gốc repo |
+
+Chỉ host mà bản cài dùng (bước 2, ghi trong `.coding-agent/installed.json`) và có tên trong `host` của skill mới nhận bản
+copy.
+
+Cách tải và kiểm:
+
+- `git fetch --depth 1` đúng SHA đã ghim vào một repo tạm ngoài dự án; `FETCH_HEAD` phải đúng SHA đó, không thì không
+  cài gì. File được đọc thẳng từ cây git của commit (không checkout), nên không filter, hook hay script nào của repo tải
+  về được chạy. Installer không chạy gì từ skill.
+- Chỉ thư mục `path` và các file `licenses` được chép. Symlink trỏ tới một file trong thư mục skill được chép thành file
+  đó; symlink trỏ ra ngoài thư mục skill, trỏ tới thư mục, và submodule làm cả skill bị từ chối.
+- Chỉ cần `git` (đã bắt buộc) và thư viện chuẩn của Python. Không dùng `npx skills add`.
+
+Sở hữu và cài lại:
+
+- Bản copy là của coding-agent khi `installed.json` ghi nó (khoá `skills`: tên, host, đường dẫn, repo, SHA) **và** dấu
+  harness (`.coding-agent-owned`) còn khớp nội dung. Thư mục không được ghi (skill cùng tên bạn tự đặt) không bao giờ bị
+  ghi đè hay xoá: installer giữ nguyên và in một dòng `skills: kept ...`. Bản copy bạn đã sửa sau khi cài cũng được giữ.
+- Cài lại cùng SHA: không tải, không đổi gì (`already in ...`). Đổi SHA: bản cũ được thay. `enabled: false`, xoá skill
+  khỏi manifest, hoặc bỏ một vendor: bản copy tương ứng bị gỡ. Bản copy còn nguyên được thay mà không giữ backup, vì nó
+  đúng bằng một commit public đã ghi và tải lại được.
+- `--uninstall` chỉ gỡ các bản copy đã ghi và còn nguyên.
+- Không thêm vào `.gitignore`, như các file cài khác (`harness/`, `.claude/settings.json`): bạn chọn commit hay không.
+  Commit thì đồng đội và CI có skill mà không cần mạng; không muốn thì tự thêm `.claude/skills/<tên>/` và
+  `.agents/skills/<tên>/` vào `.gitignore`.
+
+Không có mạng (hoặc thiếu git, sai SHA): installer in **một** dòng `skills: warning: ...` kèm lệnh cài lại, rồi cài tiếp
+phần còn lại. Bản copy cũ (nếu có) được giữ. Cài lại riêng skill:
+
+```sh
+PYTHONPATH=harness/coding-agent/src python3 -m coding_agent.cli --root . skills-install
+```
+
+Lệnh này đọc vendor từ `installed.json`, thoát 1 khi tải lỗi, và chạy cả khi đã đặt `CODING_AGENT_SKILLS=off`.
+
+Bỏ qua skill: `--no-skills` (với `install.sh`, `bootstrap.sh`: `... | bash -s -- --no-skills`, hoặc `bootstrap.ps1`), hoặc
+biến môi trường `CODING_AGENT_SKILLS=off` (nhận `off`, `0`, `false`, `no`). Khi bỏ qua, các bản copy đã cài được giữ
+nguyên. Muốn tắt hẳn một skill: `enabled: false` rồi chạy lại lệnh cài.
+
+**Nâng SHA (bump pin):**
+
+1. Chọn commit mới trên repo nguồn và đọc thay đổi:
+   `git ls-remote https://github.com/cathrynlavery/diagram-design.git refs/heads/main`.
+2. Sửa `commit:` trong `src/coding_agent/template.yaml` và `integration.yaml` (hai file phải giống hệt nhau), kiểm lại
+   `path` và `licenses` còn đúng ở commit đó.
+3. Chạy test, rồi cài thử vào một repo tạm. Dự án đã cài nhận SHA mới khi sửa `commit:` trong `integration.yaml` của dự
+   án rồi chạy lại lệnh cài (hoặc `skills-install`). Manifest có sẵn không bị ghi đè, nên nâng cấp coding-agent không
+   tự đổi SHA trong dự án.
+
+Dự án cài trước khi có khối này: installer in `skills: this version ships skills your manifest lacks: diagram-design`.
+Chép khối `skills:` từ `template.yaml` vào `integration.yaml`, trước `hooks:`.
+
+**Ghi công và giấy phép:** diagram-design do Cathryn Lavery (LittleMight) viết, giấy phép MIT,
+https://github.com/cathrynlavery/diagram-design. Skill có kèm icon của bên thứ ba (Tabler Icons MIT, Simple Icons CC0,
+và các nguồn khác), liệt kê trong `THIRD_PARTY_LICENSES.md` của repo đó. Installer chép `LICENSE` và
+`THIRD_PARTY_LICENSES.md` vào thư mục skill đã cài. Theo `PRIVACY.md` của skill, sơ đồ nó sinh ra tải font từ Google
+Fonts khi mở trong trình duyệt. Xem thêm `THIRD_PARTY.md`.
 
 ## Windows
 
@@ -388,6 +478,10 @@ trong PATH (chạy từ PowerShell mà Git Bash không nằm trong PATH), instal
 - Zero-Mem cần binary `zm` trong PATH. Chưa kiểm bản `zm` cho Windows.
 - Orca: chưa kiểm coding-agent với Orca trên Windows.
 - WSL: dùng hướng dẫn Linux bên trong WSL. Khi đó Claude Code cũng phải chạy trong WSL.
+- Skill ghim theo commit: chạy bằng `git` của Git for Windows và Python, không cần symlink. Symlink trong skill được chép
+  thành file. Cài lại riêng skill trong PowerShell:
+  `$env:PYTHONPATH = "harness\coding-agent\src"; python -m coding_agent.cli --root . skills-install`.
+  Bỏ qua khi cài: thêm `--no-skills`, hoặc `$env:CODING_AGENT_SKILLS = "off"` trước lệnh bootstrap.
 
 ## Coordinator: bắt buộc chia việc theo graph
 
