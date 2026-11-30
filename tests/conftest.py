@@ -86,3 +86,9 @@ def no_real_orca(monkeypatch: pytest.MonkeyPatch) -> None:
     # Board and inbox also read worker questions (`check --all`, `inbox --full`); tests that do not
     # patch `_call` see none. test_worker_questions.py exercises the real function.
     monkeypatch.setattr(orca_cli, "worker_activity", lambda run=None: [])
+
+
+@pytest.fixture(autouse=True)
+def no_skill_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No install in a test downloads the shipped manifest's skills: tests/test_skills.py turns the step on with a local source."""
+    monkeypatch.setenv("CODING_AGENT_SKILLS", "off")

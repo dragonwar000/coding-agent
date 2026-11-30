@@ -93,6 +93,9 @@
 - `wikieval [--root DIR] [--evals-dir DIR] [--outputs FILE] [--check|--write-baseline|--self-test]`: the wiki goldens
   eval suite (`wiki/evaluate.py`); the baseline defaults to `<root>/harness/metrics/eval-baseline.json`.
   Both take their own options after the command name and touch neither Orca nor the memory store.
+- `skills-install`: fetch the skills `integration.yaml` pins (`skills:`) and copy them into the hosts' skill directories,
+  as step 6 of the installer does (`skills.py`), for the hosts in `.coding-agent/installed.json`. A copy at the pin is
+  left alone; a failed download is a warning and exits 1. It runs even when `CODING_AGENT_SKILLS=off` is set.
 - `coordinator.dispatch` defaults to `subagent`; the coordinator's manifest decides, else the one of `--root`. In that
   mode `delegate`, `worker-start`, `plan-apply` and `orca-create` are refused (exit 2) and touch nothing in Orca.
   `plan-next` prints the ready nodes with their specs for the Agent tool, and `plan-next` and `plan-status` read node
@@ -402,12 +405,15 @@ def main(argv: list[str] | None = None) -> int:
     decide.add_argument("--timeout", type=int, help="seconds a question waits for the user (10 to 3600)")
     decide.add_argument("--fable", action=argparse.BooleanOptionalAction, default=None, help="let Fable decide when the wait runs out")
     decide.add_argument("--fable-timeout", type=int, help="seconds Fable may take (10 to 600)")
+    sub.add_parser("skills-install", help="fetch the pinned skills of integration.yaml into .claude/skills and .agents/skills")
     for name, text in (("wiki-sync", "the code→wiki anchor: --check, --mark-synced, --flags-for"),
                        ("wikieval", "the wiki goldens eval suite: --check, --write-baseline, --self-test")):
         sub.add_parser(name, help=f"{text} (see `{name} --help`)", add_help=False)
 
     args = parser.parse_args(argv)
     root = _root(args.root)
+    if args.command == "skills-install":
+        return _skills_install(root)
     answered = _subagent_dispatch(args, root)
     if answered is not None:
         return answered
@@ -422,6 +428,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in AUTO_CLEAN_AFTER:
         _auto_clean(root, args.run)
     return code
+
+
+def _skills_install(root: Path) -> int:
+    from coding_agent import project_install
+
+    try:
+        lines = project_install.skills_only(root)
+    except (project_install.InstallError, OSError) as error:
+        print(f"skills-install: {error}", file=sys.stderr)
+        return 2
+    print("\n".join(lines))
+    return 1 if any(line.startswith("skills: warning:") for line in lines) else 0
 
 
 def _auto_decide(args: argparse.Namespace, root: Path) -> int:

@@ -119,6 +119,20 @@ update_check:
   timeout_s: 5                # 1 đến 30
   branch: main
 
+# Skill (Agent Skills) mà installer tải về lúc cài, mỗi skill ghim vào một commit đầy đủ 40 ký tự (không nhận nhánh hay tag).
+# Chỉ thư mục `path` trong repo đó được chép, vào `.claude/skills/<name>/` (Claude Code) và `.agents/skills/<name>/`
+# (Codex), cho các host của bản cài mà `host` có tên. `licenses`: file của repo chép kèm, cạnh SKILL.md. Không có mạng thì
+# installer in một dòng cảnh báo và cài tiếp. Bỏ qua: `--no-skills` hoặc CODING_AGENT_SKILLS=off. Cài riêng skill:
+# `python3 -m coding_agent.cli skills-install`. Đổi `commit` rồi chạy lại là thay bản cũ; `enabled: false` là gỡ bản đã cài.
+skills:
+  - name: diagram-design        # MIT, Cathryn Lavery (LittleMight): https://github.com/cathrynlavery/diagram-design
+    repo: https://github.com/cathrynlavery/diagram-design.git
+    commit: 795eec47fd376e5dda0b9e056a49520060cd2f13
+    path: skills/diagram-design
+    host: [claude_code, codex]
+    enabled: true
+    licenses: [LICENSE, THIRD_PARTY_LICENSES.md]
+
 # Hook. `mode` có ba giá trị: off (không chạy), shadow (ghi quyết định, không chặn), enforce (được chặn).
 # Mặc định là shadow (FR-010). Mọi hook không off bắt buộc có `assumption`: câu nêu điều hook giả định về model.
 # Chỉ hook đã khai enforce mới được chặn. Hiện orca-guard (FR-009), stop-gate (SC-002), coordinator-guard (bắt buộc chia việc theo graph) và coordinator-heartbeat (chặn lượt chỉ có heartbeat) ở enforce.

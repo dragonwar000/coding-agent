@@ -18,10 +18,15 @@
    The install record `.coding-agent/installed.json` also notes where a copied package came from (`source`: the git
    checkout's origin and HEAD, or the repository and ref bootstrap downloaded), for the session-start update reminder
    (`update_check`). A link has no such record.
-6. Writes a CI gate at `.github/workflows/coding-agent.yml` when none exists.
-7. Verifies the wiring: the gate, and the hook commands from the host file run against sample payloads.
+6. Installs the Agent Skills the manifest pins (`skills:`, see `skills.py`) into `.claude/skills/<name>/` (Claude Code)
+   and `.agents/skills/<name>/` (Codex), for the hosts of step 2, each fetched at its pinned commit. The copies are
+   recorded in `installed.json` (`skills`). A download that fails is one warning line: the install goes on. `--no-skills`
+   or `CODING_AGENT_SKILLS=off` skips the step; `python3 -m coding_agent.cli skills-install` runs it alone.
+7. Writes a CI gate at `.github/workflows/coding-agent.yml` when none exists.
+8. Verifies the wiring: the gate, and the hook commands from the host file run against sample payloads.
 
-`--uninstall` reverses 2 to 6 and keeps `integration.yaml` (the user's own file). A linked package is removed as a
+`--uninstall` reverses 2 to 7 and keeps `integration.yaml` (the user's own file). Only skill copies the record lists and
+that are unchanged since install are removed. A linked package is removed as a
 link: the checkout it points to is never touched (`--keep-core` keeps the link). `--clean` uninstalls, then installs.
 """
 
@@ -37,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 import coding_agent
-from coding_agent import gate, gen, update_check
+from coding_agent import gate, gen, skills, update_check
 from coding_agent import install as safe_install
 from coding_agent.manifest import ManifestError, load
 from coding_agent.worktree_links import _make_link, is_link, remove_link
@@ -155,6 +160,71 @@ def detect_hosts(project: Path, vendors: str | None) -> list[str]:
     if (project / ".codex").is_dir() or (project / "AGENTS.md").exists():
         found.append("codex")
     return found or ["claude_code"]
+
+
+INSTALLED = Path(".coding-agent") / "installed.json"
+
+
+def read_installed(project: Path) -> dict[str, Any]:
+    """The install record, or {} when there is none or it cannot be read."""
+    try:
+        data = json.loads((project / INSTALLED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def shipped_skills() -> list[str]:
+    """Names of the skills the shipped template declares."""
+    import yaml
+
+    raw = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")) or {}
+    return [str(item.get("name")) for item in raw.get("skills") or [] if isinstance(item, dict)]
+
+
+def install_skills(project: Path, manifest: Any, hosts: list[str], previous: dict[str, Any], python_src: str, *,
+                   enabled: bool = True, honour_env: bool = True) -> tuple[list[str], list[dict[str, Any]]]:
+    """Step 6: the skills of `manifest` for `hosts`. Returns report lines and the `skills` record to keep.
+
+    Switched off (`enabled` false, or `CODING_AGENT_SKILLS=off` unless `honour_env` is false), nothing is fetched or
+    removed and the old record stays.
+    """
+    old = skills.records_of(previous)
+    if not enabled or (honour_env and skills.switched_off()):
+        how = "--no-skills" if not enabled else f"{skills.OFF_ENV}=off"
+        return [f"skills: skipped ({how}); skill copies already installed are left as they are"], old
+    lines: list[str] = []
+    missing = skills.missing_from(manifest.skills, shipped_skills())
+    if missing:
+        lines.append(f"skills: this version ships skills your manifest lacks: {', '.join(missing)}. "
+                     "Copy their entries from the skills: block of template.yaml into integration.yaml (before hooks:) to install them")
+    retry = skills.retry_command(project, python_src, manifest.python)
+    found, records = skills.install(project, manifest.skills, hosts, old, retry=retry)
+    return lines + found, records
+
+
+def skills_only(project: Path) -> list[str]:
+    """Step 6 alone, for `coding_agent.cli skills-install`: the hosts and package location come from the install record.
+
+    Runs even with `CODING_AGENT_SKILLS=off`: asking for it is the opt-in. Raises InstallError when nothing is installed.
+    """
+    installed = read_installed(project)
+    hosts = installed.get("hosts")
+    if not isinstance(hosts, list) or not hosts:
+        raise InstallError(f"coding-agent is not installed in {project} (no {INSTALLED.as_posix()}); run install.sh or bootstrap first")
+    hosts = [host for host in hosts if host in gen.HOSTS]
+    try:
+        manifest = load((project / "integration.yaml").resolve())
+    except ManifestError as error:
+        raise InstallError(f"integration.yaml is invalid: {error}") from error
+    python_src = str(installed.get("python_src") or manifest.python_src)
+    lines, records = install_skills(project, manifest, hosts, installed, python_src, honour_env=False)
+    if records:
+        installed["skills"] = records
+    else:
+        installed.pop("skills", None)
+    (project / INSTALLED).write_text(json.dumps(installed, indent=2) + "\n", encoding="utf-8")
+    return lines or ["skills: integration.yaml declares no skills"]
 
 
 def ci_text(python_src: str) -> str:
@@ -358,10 +428,11 @@ def _link_line(rel: str, link: Path, kind: str, verb: str) -> str:
     return f"package: {verb} {rel} -> {link} ({kind}); edits to that checkout reach this project with no reinstall"
 
 
-def install(project: Path, *, python_src: str = DEFAULT_PYTHON_SRC, verify: str | None = None, vendors: str | None = None, run_verify: bool = True, ci: bool = True, add_new_hooks: bool = False, python: str | None = None, link: Path | str | None = None) -> list[str]:
+def install(project: Path, *, python_src: str = DEFAULT_PYTHON_SRC, verify: str | None = None, vendors: str | None = None, run_verify: bool = True, ci: bool = True, add_new_hooks: bool = False, python: str | None = None, link: Path | str | None = None, with_skills: bool = True) -> list[str]:
     """Install into `project` and return one report line per step. Raises InstallError or NotOwned.
 
     `link` is a directory that contains `coding_agent/`: the package is then linked to it instead of copied.
+    `with_skills` false skips step 6 (the pinned skills), as `--no-skills` does.
     """
     if not project.is_dir():
         raise InstallError(f"{project} is not a directory")
@@ -399,7 +470,8 @@ def install(project: Path, *, python_src: str = DEFAULT_PYTHON_SRC, verify: str 
 
     for path in gen.write(manifest, apply=True, hosts=hosts):
         report.append(f"hooks: merged {path.relative_to(project)} (previous file kept as .bak)")
-    record = project / ".coding-agent" / "installed.json"
+    record = project / INSTALLED
+    previous = read_installed(project)
     record.parent.mkdir(parents=True, exist_ok=True)
     installed: dict[str, Any] = {"hosts": hosts, "python_src": python_src}
     if is_link(package_path):
@@ -409,6 +481,10 @@ def install(project: Path, *, python_src: str = DEFAULT_PYTHON_SRC, verify: str 
         if source is not None:
             installed["source"] = source
         report.append(update_check.source_line(source))
+    skill_lines, skill_records = install_skills(project, manifest, hosts, previous, python_src, enabled=with_skills)
+    report.extend(skill_lines)
+    if skill_records:
+        installed["skills"] = skill_records
     record.write_text(json.dumps(installed, indent=2) + "\n", encoding="utf-8")
     _ignore_state(project, report)
 
@@ -464,13 +540,12 @@ def uninstall(project: Path, *, keep_core: bool = False, purge: bool = False, re
         ci_path.unlink()
         report.append(f"ci: removed {CI_FILE}")
         _remove_empty_parents(ci_path, project)
-    record = project / ".coding-agent" / "installed.json"
+    record = project / INSTALLED
     python_src = DEFAULT_PYTHON_SRC
     if record.exists():
-        try:
-            python_src = json.loads(record.read_text(encoding="utf-8")).get("python_src", DEFAULT_PYTHON_SRC)
-        except (OSError, json.JSONDecodeError, AttributeError):
-            pass
+        previous = read_installed(project)
+        python_src = previous.get("python_src", DEFAULT_PYTHON_SRC)
+        report.extend(skills.remove(project, skills.records_of(previous)))
         record.unlink()
     package = project / python_src / "coding_agent"
     if is_link(package):
@@ -526,6 +601,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--python", help="interpreter command the hooks call, written to a new manifest (default: python3 where it exists, else python)")
     parser.add_argument("--no-verify", action="store_true", help="skip the wiring check after install")
     parser.add_argument("--no-ci", action="store_true", help="do not write the CI gate")
+    parser.add_argument("--no-skills", action="store_true", help=f"do not fetch or change the skills of integration.yaml (also {skills.OFF_ENV}=off)")
     parser.add_argument("--link", type=Path, metavar="SRC", help="live link mode: link the package to SRC/coding_agent (SRC = a checkout's src/) instead of copying it")
     parser.add_argument("--clean", action="store_true", help="uninstall first, then install (also replaces an existing link with a copy unless --link is given)")
     parser.add_argument("--add-new-hooks", action="store_true", help="append hooks this version ships that an existing manifest lacks")
@@ -544,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
             lines = []
             if args.clean:
                 lines.extend(uninstall(project))
-            lines.extend(install(project, python_src=args.python_src, verify=args.verify, vendors=args.vendor, run_verify=not args.no_verify, ci=not args.no_ci, add_new_hooks=args.add_new_hooks, python=args.python, link=args.link))
+            lines.extend(install(project, python_src=args.python_src, verify=args.verify, vendors=args.vendor, run_verify=not args.no_verify, ci=not args.no_ci, add_new_hooks=args.add_new_hooks, python=args.python, link=args.link, with_skills=not args.no_skills))
     except (InstallError, safe_install.NotOwned, gen.GenError, OSError) as error:
         print(f"project-install: {error}", file=sys.stderr)
         return 2

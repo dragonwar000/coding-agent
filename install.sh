@@ -2,7 +2,7 @@
 # install.sh — cài coding-agent vào một dự án bằng một lệnh, như install.sh của harness/setup.
 #
 #   bash install.sh <project_root> [--vendor claude,codex] [--python-src harness/coding-agent/src]
-#                   [--verify "python3 -m pytest -q"] [--no-verify] [--no-ci] [--clean]
+#                   [--verify "python3 -m pytest -q"] [--no-verify] [--no-ci] [--no-skills] [--clean]
 #                   [--link <src-dir>]   # live link: package = symlink tới <src-dir>/coding_agent, không copy
 #   bash install.sh <project_root> --uninstall [--keep-core]
 #

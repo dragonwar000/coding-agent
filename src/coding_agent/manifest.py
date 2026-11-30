@@ -37,6 +37,17 @@ UPDATE_INTERVAL_H = (1, 720)
 UPDATE_TIMEOUT_S = (1, 30)
 # A branch name is put after `refs/heads/` in a git argument: no spaces, no leading dash, no `..`.
 BRANCH_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+# skills: a skill's name is the directory it is installed as (`.claude/skills/<name>`): one safe path segment.
+SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+# A pin is a full commit sha, never a branch or a tag, which can move.
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+# One segment of a path inside the skill's repository: no backslash, no drive colon, no leading dash (`.` and `..` are refused apart).
+PATH_SEGMENT = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9._-]*")
+# Where a skill is fetched from: https, ssh (scp-like or ssh://) or file:// (a local mirror, and the tests' source).
+# A URL with user info (`https://user:token@...`) is refused, so no credential lands in the manifest or the install record.
+SKILL_REPO = re.compile(r"(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/[^\s@]+|ssh://git@[A-Za-z0-9.-]+(?::[0-9]+)?/[^\s@]+"
+                        r"|git@[A-Za-z0-9.-]+:[^\s@]+|file:///[^\s]+)")
+SKILL_KEYS = ("name", "repo", "commit", "path", "host", "enabled", "licenses")
 
 
 class ManifestError(ValueError):
@@ -137,6 +148,21 @@ class UpdateCheck:
 
 
 @dataclass(frozen=True)
+class Skill:
+    """One entry of `skills:`: an Agent Skill the installer fetches at a pinned commit and copies into each host's skills directory (`skills.py`)."""
+    name: str
+    repo: str
+    commit: str
+    # The skill's directory inside `repo` (holds SKILL.md), a relative POSIX path.
+    path: str
+    host: tuple[str, ...] = HOSTS
+    enabled: bool = True
+    # Files of `repo` (relative paths, usually at its root) copied into the installed skill next to SKILL.md, so the
+    # licence notice travels with the copy.
+    licenses: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Manifest:
     path: Path
     verified: bool
@@ -158,6 +184,7 @@ class Manifest:
     notify: Notify = field(default_factory=Notify)
     coordinator: CoordinatorSettings = field(default_factory=CoordinatorSettings)
     update_check: UpdateCheck = field(default_factory=UpdateCheck)
+    skills: tuple[Skill, ...] = field(default_factory=tuple)
 
     @property
     def root(self) -> Path:
@@ -331,6 +358,64 @@ def update_check_from(raw: Any) -> UpdateCheck:
     )
 
 
+def safe_relative_path(value: Any, where: str) -> str:
+    """`value` as a relative POSIX path of safe segments: no absolute path, no `..` or `.`, no backslash, no `.git`."""
+    if not isinstance(value, str) or not value:
+        raise ManifestError(f"{where} must be a relative path such as skills/my-skill")
+    parts = value.split("/")
+    if any(not PATH_SEGMENT.fullmatch(part) or part in (".", "..") or part.lower() == ".git" for part in parts):
+        raise ManifestError(f"{where} must be a relative path inside the repository: segments of letters, digits, dots, "
+                            "dashes and underscores, no `..`, no leading `/`, no backslash")
+    return value
+
+
+def _skill(item: Any, seen: set[str]) -> Skill:
+    if not isinstance(item, dict):
+        raise ManifestError("each skills entry must be a mapping")
+    name = item.get("name")
+    if not isinstance(name, str) or not SKILL_NAME.fullmatch(name):
+        raise ManifestError("skills[].name must be a directory name: letters, digits, dots, dashes, underscores, at most 64, not starting with a dot")
+    if name in seen:
+        raise ManifestError(f"duplicate skill name {name!r}")
+    seen.add(name)
+    where = f"skills[{name}]"
+    unknown = sorted(str(key) for key in item if key not in SKILL_KEYS)
+    if unknown:
+        raise ManifestError(f"{where} has unknown keys: {', '.join(unknown)}")
+    repo = item.get("repo")
+    if not isinstance(repo, str) or not SKILL_REPO.fullmatch(repo):
+        raise ManifestError(f"{where}.repo must be a git URL: https://host/owner/repo, git@host:owner/repo, ssh://git@host/..., "
+                            "or file:///path; no user name or token in it")
+    commit = item.get("commit")
+    if not isinstance(commit, str) or not FULL_SHA.fullmatch(commit):
+        raise ManifestError(f"{where}.commit must be a full 40-character lowercase commit sha: a branch or a tag can move")
+    path = safe_relative_path(item.get("path"), f"{where}.path")
+    host = _str_list(item.get("host", list(HOSTS)), f"{where}.host")
+    if not host or any(h not in HOSTS for h in host):
+        raise ManifestError(f"{where}.host must name only {', '.join(HOSTS)}")
+    enabled = item.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ManifestError(f"{where}.enabled must be true or false")
+    licenses = item.get("licenses", [])
+    if not isinstance(licenses, list):
+        raise ManifestError(f"{where}.licenses must be a list of paths in the repository, such as [LICENSE]")
+    licenses = tuple(safe_relative_path(entry, f"{where}.licenses[]") for entry in licenses)
+    names = [entry.rsplit("/", 1)[-1] for entry in licenses]
+    if len(set(names)) != len(names):
+        raise ManifestError(f"{where}.licenses names two files with the same file name; each is copied as its file name")
+    return Skill(name=name, repo=repo, commit=commit, path=path, host=tuple(dict.fromkeys(host)), enabled=enabled, licenses=licenses)
+
+
+def skills_from(raw: Any) -> tuple[Skill, ...]:
+    """The `skills:` list; a missing block is no skills, a wrong entry raises ManifestError."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ManifestError("skills must be a list")
+    seen: set[str] = set()
+    return tuple(_skill(item, seen) for item in raw)
+
+
 def _hook(item: Any, seen: set[str]) -> Hook:
     if not isinstance(item, dict):
         raise ManifestError("each hooks entry must be a mapping")
@@ -466,4 +551,5 @@ def load(path: Path) -> Manifest:
         notify=notify_from(raw.get("notify")),
         coordinator=coordinator_from(raw.get("coordinator")),
         update_check=update_check_from(raw.get("update_check")),
+        skills=skills_from(raw.get("skills")),
     )
