@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,7 @@ class Judgement:
     report: Report | None
     error: str | None = None
     cost_usd: float | None = None
+    elapsed_s: float | None = None  # wall time of the child call in seconds; None when no child was started
 
 
 def criteria_of(rubric: tuple[str, ...]) -> list[dict[str, str]]:
@@ -162,22 +164,29 @@ def judge(config: Evaluator, root: Path, request: str | None, passed: list[str])
         return Judgement(None, "claude is not on PATH")
     argv = [claude, "-p", "--model", config.model, "--output-format", "json", "--tools", TOOLS, "--allowedTools", TOOLS,
             "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--setting-sources", "user"]
+    started = time.monotonic()
     try:
         done = subprocess.run(argv, input=prompt(request, config.rubric, passed, grounding), capture_output=True, text=True,
                               encoding="utf-8", timeout=config.timeout_s, cwd=str(root), env={**os.environ, NESTED_ENV: "1"}, check=False)
     except subprocess.TimeoutExpired:
-        return Judgement(None, f"evaluator timed out after {config.timeout_s}s")
+        return Judgement(None, f"evaluator timed out after {config.timeout_s}s", elapsed_s=_since(started))
     except OSError as error:
         return Judgement(None, f"evaluator could not start: {error}")
+    elapsed = _since(started)
     cost = _cost(done.stdout)
     if done.returncode != 0:
-        return Judgement(None, f"evaluator exited {done.returncode}: {done.stderr.strip()[:300]}", cost)
+        return Judgement(None, f"evaluator exited {done.returncode}: {done.stderr.strip()[:300]}", cost, elapsed)
     report = parse(done.stdout, grounding)
     if report is None:
-        return Judgement(None, "evaluator answered without a usable report", cost)
+        return Judgement(None, "evaluator answered without a usable report", cost, elapsed)
     if grounding:
         resolve(report, root, passed)
-    return Judgement(report, None, cost)
+    return Judgement(report, None, cost, elapsed)
+
+
+def _since(started: float) -> float:
+    """Seconds since a `time.monotonic()` reading, rounded to 0.1."""
+    return round(time.monotonic() - started, 1)
 
 
 def _cost(stdout: str) -> float | None:

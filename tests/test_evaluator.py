@@ -103,6 +103,30 @@ def test_judge_reports_a_child_failure(repo, tmp_path, monkeypatch):
     assert evaluator.judge(Evaluator(mode="shadow", assumption="a"), repo, "x", []).error == "evaluator answered without a usable report"
 
 
+def test_judge_records_the_wall_time_of_every_child_it_started(repo, tmp_path, monkeypatch):
+    config = Evaluator(mode="shadow", assumption="a")
+    for body, code in ((report("ok"), 0), (report("ok"), 1), ("not a report", 0)):
+        monkeypatch.setenv(evaluator.CLAUDE_ENV, str(fake_claude(tmp_path, body, exit_code=code)))
+        elapsed = evaluator.judge(config, repo, "x", []).elapsed_s
+        assert isinstance(elapsed, float) and elapsed >= 0
+
+
+def test_judge_records_the_wall_time_of_a_timeout(repo, tmp_path, monkeypatch):
+    def timeout(*a, **k):
+        raise subprocess.TimeoutExpired("claude", 1)
+
+    monkeypatch.setenv(evaluator.CLAUDE_ENV, str(fake_claude(tmp_path, report("ok"))))
+    monkeypatch.setattr(evaluator.subprocess, "run", timeout)
+    judgement = evaluator.judge(Evaluator(mode="shadow", assumption="a"), repo, "x", [])
+    assert "timed out" in judgement.error and isinstance(judgement.elapsed_s, float) and judgement.elapsed_s >= 0
+
+
+def test_judge_without_a_binary_has_no_wall_time(repo, monkeypatch):
+    monkeypatch.delenv(evaluator.CLAUDE_ENV, raising=False)
+    monkeypatch.setenv("PATH", "")
+    assert evaluator.judge(Evaluator(mode="shadow", assumption="a"), repo, "x", []).elapsed_s is None
+
+
 def manifest(repo: Path, *, mode: str = "enforce", grounding: str = "off", stop_mode: str = "enforce") -> None:
     doc = {
         "schema": 1, "verified": False, "python_src": "src",
@@ -161,6 +185,23 @@ def test_grounding_enforce_blocks_an_ok_without_resolvable_evidence(repo, tmp_pa
     grounded = fake_claude(tmp_path, report("ok", crit("c1", True, ["feature.py", "true"], [])))
     assert hook(repo, tmp_path, "stop-gate", {"session_id": "e2", "cwd": str(repo)}, grounded).returncode == 0
     assert verdicts(repo)[-1]["detail"]["effective"] == "ok"
+
+
+def test_events_carry_elapsed_time_and_the_rubric_origin(repo, tmp_path):
+    manifest(repo, mode="shadow")
+    ok = fake_claude(tmp_path, report("ok", crit("c1", True)))
+    assert hook(repo, tmp_path, "stop-gate", {"session_id": "e8", "cwd": str(repo)}, ok).returncode == 0
+    detail = verdicts(repo)[-1]["detail"]
+    assert detail["rubric"] == "given" and isinstance(detail["elapsed_s"], float) and detail["elapsed_s"] >= 0
+    doc = yaml.safe_load((repo / "integration.yaml").read_text(encoding="utf-8"))
+    doc["evaluator"]["rubric"] = []
+    (repo / "integration.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    assert hook(repo, tmp_path, "stop-gate", {"session_id": "e9", "cwd": str(repo)}, ok).returncode == 0
+    assert verdicts(repo)[-1]["detail"]["rubric"] == "self-written"
+    bad = fake_claude(tmp_path, report("ok"), exit_code=3)
+    assert hook(repo, tmp_path, "stop-gate", {"session_id": "e10", "cwd": str(repo)}, bad).returncode == 0
+    error = verdicts(repo)[-1]
+    assert error["kind"] == "evaluator-error" and isinstance(error["detail"]["elapsed_s"], float) and error["detail"]["elapsed_s"] >= 0
 
 
 def test_shadow_records_the_verdict_without_blocking(repo, tmp_path):

@@ -414,7 +414,7 @@ def _evaluate(ctx: Context, turn: transcript.Turn, data: dict[str, Any], checks:
     judgement = evaluator.judge(config, ctx.root, request, passed)
     if judgement.report is None:
         events.record(ctx.root, guard="evaluator", kind="evaluator-error", mode=config.mode, applied=False,
-                      session=ctx.session, detail={"error": judgement.error, "cost_usd": judgement.cost_usd})
+                      session=ctx.session, detail={"error": judgement.error, "cost_usd": judgement.cost_usd, "elapsed_s": judgement.elapsed_s})
         return None
     report = judgement.report
     blocking = evaluator.unmet(report, grounding_enforced=config.grounding == "enforce")
@@ -422,7 +422,8 @@ def _evaluate(ctx: Context, turn: transcript.Turn, data: dict[str, Any], checks:
     apply = enforce and effective == "not-ok"
     events.record(ctx.root, guard="evaluator", kind="evaluator-verdict", mode=config.mode, applied=apply, session=ctx.session,
                   detail={"verdict": report.verdict, "effective": effective, "reason": report.reason, "grounding": config.grounding,
-                          "criteria": evaluator.summary(report), "round": rounds + 1, "cost_usd": judgement.cost_usd})
+                          "criteria": evaluator.summary(report), "round": rounds + 1, "cost_usd": judgement.cost_usd, "elapsed_s": judgement.elapsed_s,
+                          "rubric": "given" if config.rubric else "self-written"})
     if not apply:
         return None
     data["evaluator_rounds"] = rounds + 1

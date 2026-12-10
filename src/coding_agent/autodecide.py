@@ -319,16 +319,18 @@ def parse_fable(stdout: str) -> tuple[dict[str, str], str] | None:
 
 @dataclass(frozen=True)
 class FableResult:
-    """What a Fable call gave: `picked` (answers, reason) when usable, else `failure` says why; `cost_usd` when the envelope had it."""
+    """What a Fable call gave: `picked` (answers, reason) when usable, else `failure` says why; `cost_usd` when the envelope had it, `elapsed_s` (wall time of the child call) once one was started."""
 
     picked: tuple[dict[str, str], str] | None = None
     failure: str | None = None
     cost_usd: float | None = None
+    elapsed_s: float | None = None
 
 
 def ask_fable(questions: list[dict[str, Any]], context: str, timeout_s: int) -> FableResult:
     """Fable's answers and reason, or the reason it gave none: `claude` missing, not started, timed out, exited non-zero or an unusable answer."""
     fake = os.environ.get(FABLE_FAKE_ENV)
+    elapsed: float | None = None
     if fake is not None:
         if fake == "error":
             return FableResult(failure="fake error")
@@ -337,23 +339,25 @@ def ask_fable(questions: list[dict[str, Any]], context: str, timeout_s: int) -> 
         claude = shutil.which("claude")
         if claude is None:
             return FableResult(failure="not found")
+        started = time.monotonic()
         try:
             # Run outside the project so its hooks do not load; NESTED_ENV keeps auto-decide out of Fable's own session.
             done = subprocess.run([claude, "-p", "--model", FABLE_MODEL, "--output-format", "json"],
                                   input=fable_prompt(questions, context), capture_output=True, text=True, encoding="utf-8",
                                   timeout=timeout_s, cwd=tempfile.gettempdir(), env={**os.environ, NESTED_ENV: "1"}, check=False)
         except subprocess.TimeoutExpired:
-            return FableResult(failure="timed out")
+            return FableResult(failure="timed out", elapsed_s=round(time.monotonic() - started, 1))
         except OSError:
             return FableResult(failure="could not start")
+        elapsed = round(time.monotonic() - started, 1)
         if done.returncode != 0:
-            return FableResult(failure=f"exited {done.returncode}", cost_usd=evaluator._cost(done.stdout))
+            return FableResult(failure=f"exited {done.returncode}", cost_usd=evaluator._cost(done.stdout), elapsed_s=elapsed)
         stdout = done.stdout
     cost = evaluator._cost(stdout)
     parsed = parse_fable(stdout)
     if parsed is None or not valid_answer(questions, parsed[0]):
-        return FableResult(failure="unusable answer", cost_usd=cost)
-    return FableResult(picked=parsed, cost_usd=cost)
+        return FableResult(failure="unusable answer", cost_usd=cost, elapsed_s=elapsed)
+    return FableResult(picked=parsed, cost_usd=cost, elapsed_s=elapsed)
 
 
 def decide(tool_input: dict[str, Any], settings: AutoDecide, context: str = "") -> Decision:
@@ -379,6 +383,8 @@ def decide(tool_input: dict[str, Any], settings: AutoDecide, context: str = "") 
             fable_detail["fable"] = result.failure
         if result.cost_usd is not None:
             fable_detail["cost_usd"] = result.cost_usd
+        if result.elapsed_s is not None:
+            fable_detail["fable_elapsed_s"] = result.elapsed_s
     sensitive = is_sensitive(questions)
     chosen = "; ".join(f"{question} → {answer}" for question, answer in answers.items())
     who = "Fable" if by == "fable" else "gợi ý của agent"

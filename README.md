@@ -66,7 +66,7 @@ Khi bật, mỗi lần agent hỏi bạn bằng `AskUserQuestion`, câu hỏi hi
 Bạn chọn trong thời gian chờ thì agent dùng câu trả lời của bạn. Hết giờ thì Fable (`claude-fable-5-2`) chọn một
 phương án trong danh sách; Fable lỗi hoặc tắt thì dùng phương án agent gợi ý (nhãn có `(Recommended)`, không có thì
 phương án đầu). Câu hỏi về xoá, ghi đè, commit/push cũng được tự chọn, và được gắn cờ `sensitive` trong
-`.coding-agent/events.jsonl`. Khi Fable bật mà không dùng được, `detail` ghi lý do ở khoá `fable` (`not found`, `could not start`, `timed out`, `exited N`, `unusable answer`); khi `claude` trả chi phí thì `detail.cost_usd` ghi lại. Đóng cửa sổ thì câu hỏi quay về terminal như thường. Hộp xin quyền của
+`.coding-agent/events.jsonl`. Khi Fable bật mà không dùng được, `detail` ghi lý do ở khoá `fable` (`not found`, `could not start`, `timed out`, `exited N`, `unusable answer`); khi `claude` trả chi phí thì `detail.cost_usd` ghi lại; `detail.fable_elapsed_s` là thời gian chạy của lời gọi Fable (giây, làm tròn 0,1) khi tiến trình `claude` đã được khởi chạy. Đóng cửa sổ thì câu hỏi quay về terminal như thường. Hộp xin quyền của
 `coordinator-guard` không bao giờ được tự trả lời.
 
 ```sh
@@ -168,8 +168,8 @@ evaluator:
 - `enforce`: lượt `not-ok` chạy tiếp với mỗi tiêu chí chưa đạt một dòng JSON
   `{"decision":"revise","criterion":"c1","claim":"…","reason":"…","required_evidence":[…]}`, tối đa
   `verify.max_continuations` vòng mỗi lượt. `impossible` và `unverifiable` chỉ ghi event, không chặn.
-- Event `evaluator`: `evaluator-verdict` (verdict, verdict có hiệu lực sau grounding, từng tiêu chí, chi phí),
-  `evaluator-error` (thiếu `claude`, hết giờ, báo cáo không đọc được; lượt kết thúc như thường), `budget-exhausted`.
+- Event `evaluator`: `evaluator-verdict` (verdict, verdict có hiệu lực sau grounding, từng tiêu chí, chi phí, `elapsed_s`, `rubric`: `given` hoặc `self-written`),
+  `evaluator-error` (thiếu `claude`, hết giờ, báo cáo không đọc được, kèm `elapsed_s` khi tiến trình con đã chạy; lượt kết thúc như thường), `budget-exhausted`.
 - Tiến trình con chạy với `CODING_AGENT_EVALUATOR_NESTED=1`, nên `stop-gate` trong phiên của nó không chạy lại.
   Test dùng `CODING_AGENT_EVALUATOR_CLAUDE` để trỏ tới một `claude` giả.
 

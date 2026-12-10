@@ -225,3 +225,42 @@ def test_the_contract_asks_through_ask_user_question_only_when_auto_decide_is_on
     on = coordinator.contract("src", auto_decide=True)
     assert on.endswith(coordinator.AUTO_DECIDE_LINE)
     assert "AskUserQuestion" in on and "(Recommended)" in on
+
+
+def _timed(value) -> bool:
+    return isinstance(value, float) and value >= 0
+
+
+def test_ask_fable_records_the_wall_time_of_a_child_that_ran(monkeypatch):
+    def timeout(*a, **k):
+        raise subprocess.TimeoutExpired("claude", 30)
+
+    good = json.dumps({"result": '{"answers": {"Dùng thư viện nào?": "requests"}, "reason": "x"}'})
+    assert _timed(_real_call(monkeypatch, timeout).elapsed_s)
+    assert _timed(_real_call(monkeypatch, lambda *a, **k: subprocess.CompletedProcess(a[0], 1, stdout="", stderr="x")).elapsed_s)
+    assert _timed(_real_call(monkeypatch, lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout="no json", stderr="")).elapsed_s)
+    picked = _real_call(monkeypatch, lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=good, stderr=""))
+    assert picked.picked is not None and _timed(picked.elapsed_s)
+
+
+def test_ask_fable_has_no_elapsed_time_without_a_child(monkeypatch):
+    monkeypatch.setenv(autodecide.FABLE_FAKE_ENV, "error")
+    assert autodecide.ask_fable(CLEAN, "", 30).elapsed_s is None
+    monkeypatch.setenv(autodecide.FABLE_FAKE_ENV, json.dumps({"result": '{"answers": {"Dùng thư viện nào?": "requests"}, "reason": "x"}'}))
+    assert autodecide.ask_fable(CLEAN, "", 30).elapsed_s is None
+    monkeypatch.delenv(autodecide.FABLE_FAKE_ENV, raising=False)
+    monkeypatch.setenv("PATH", "")
+    assert autodecide.ask_fable(CLEAN, "", 30).elapsed_s is None
+
+
+def test_decide_writes_fable_elapsed_s_on_success_and_failure_only_when_known(monkeypatch):
+    monkeypatch.setattr(autodecide, "ask_window", lambda q, t: autodecide.Reply("timeout"))
+    settings = AutoDecide(enabled=True, timeout_s=10, fable=True, fable_timeout_s=5)
+    tool_input = {"questions": CLEAN}
+    monkeypatch.setattr(autodecide, "ask_fable", lambda *a: autodecide.FableResult(failure="timed out", elapsed_s=5.0))
+    assert autodecide.decide(tool_input, settings).detail["fable_elapsed_s"] == 5.0
+    picked = ({"Dùng thư viện nào?": "requests"}, "x")
+    monkeypatch.setattr(autodecide, "ask_fable", lambda *a: autodecide.FableResult(picked=picked, elapsed_s=1.2))
+    assert autodecide.decide(tool_input, settings).detail["fable_elapsed_s"] == 1.2
+    monkeypatch.setattr(autodecide, "ask_fable", lambda *a: autodecide.FableResult(failure="not found"))
+    assert "fable_elapsed_s" not in autodecide.decide(tool_input, settings).detail
