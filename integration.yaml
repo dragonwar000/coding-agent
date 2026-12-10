@@ -53,7 +53,9 @@ loop:
   remind_at: 3
   stop_at: 6
   max_tool_calls_per_turn: 400
-  max_denials_per_turn: 5     # ASSUMPTION: 5 lượt gọi tool bị từ chối hoặc lỗi trong một lượt là đủ để dừng việc thử lại.
+  # Tên khoá giữ nguyên, nhưng ngưỡng đếm các lượt gọi tool bị từ chối hoặc lỗi LIÊN TIẾP (một kết quả thành công của tool bất kỳ thì đếm lại từ 0), không phải tổng cả lượt.
+  # Luật cũ (tổng 5 lỗi trong lượt) đã đo: 73 event shadow, 0 vòng lặp thật, chỉ bắn trên các lượt làm việc bình thường; chuỗi lỗi dài nhất ở đó là 3.
+  max_denials_per_turn: 5     # ASSUMPTION: 5 lượt gọi tool liên tiếp bị từ chối hoặc lỗi là đủ để dừng việc thử lại. Chưa có vòng lặp thật nào để đo.
 
 # Auto-decide (FR-001): agent hỏi user bằng AskUserQuestion thì chờ timeout_s giây; hết giờ thì Fable chọn
 # (fable: true, tối đa fable_timeout_s giây), lùi về phương án được gợi ý. User bật/tắt bằng
@@ -148,7 +150,7 @@ hooks:
     event: PreToolUse
     matcher: "Write|Edit|MultiEdit|Bash"
     mode: shadow
-    assumption: "Model lặp đúng một lời gọi tool với cùng tham số, hoặc gặp quá nhiều lời gọi bị từ chối, là đang bị kẹt, không phải đang làm việc."
+    assumption: "Model lặp đúng một lời gọi tool với cùng tham số, hoặc gặp nhiều lời gọi bị từ chối hoặc lỗi liên tiếp, là đang bị kẹt, không phải đang làm việc."
   - id: prompt-reset
     host: [claude_code, codex]
     event: UserPromptSubmit

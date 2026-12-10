@@ -193,30 +193,69 @@ def _events(repo: Path) -> list[dict]:
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
+def _results_turn(path: Path, results: list[str]) -> None:
+    """A transcript whose current turn has one tool call per entry: `err` is an errored result, `ok` a successful one (alternating tools)."""
+    lines = [json.dumps({"type": "user", "message": {"role": "user", "content": "Dọn các file tạm"}, "timestamp": "2026-10-03T10:00:00Z"})]
+    for index, outcome in enumerate(results):
+        name = "Bash" if index % 2 == 0 else "Read"
+        lines.append(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": f"u{index}", "name": name, "input": {"command": f"rm tmp{index}"}}]}}))
+        lines.append(json.dumps({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": f"u{index}", "is_error": outcome == "err", "content": "denied"}]}}))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def _denied_turn(path: Path, count: int) -> None:
     """A transcript whose current turn has `count` Bash calls that all came back as errors."""
-    lines = [json.dumps({"type": "user", "message": {"role": "user", "content": "Dọn các file tạm"}, "timestamp": "2026-10-03T10:00:00Z"})]
-    for index in range(count):
-        lines.append(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": f"u{index}", "name": "Bash", "input": {"command": f"rm tmp{index}"}}]}}))
-        lines.append(json.dumps({"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": f"u{index}", "is_error": True, "content": "denied"}]}}))
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _results_turn(path, ["err"] * count)
+
+
+def _guard(repo: Path, tmp_path: Path, results: list[str], *, mode: str = "enforce") -> subprocess.CompletedProcess:
+    path = tmp_path / "transcript.jsonl"
+    _results_turn(path, results)
+    payload = {"session_id": "s23", "cwd": str(repo), "tool_name": "Bash", "tool_input": {"command": "ls"}, "transcript_path": str(path)}
+    return call(repo, "loop-guard", payload, mode=mode)
 
 
 def test_the_denial_budget_blocks_retries_in_enforce_and_only_records_in_shadow(repo, tmp_path):
     manifest(repo, verify=[])
-    path = tmp_path / "transcript.jsonl"
-    _denied_turn(path, 5)
-    payload = {"session_id": "s23", "cwd": str(repo), "tool_name": "Bash", "tool_input": {"command": "ls"}, "transcript_path": str(path)}
-
-    blocked = call(repo, "loop-guard", payload, mode="enforce")
-    assert blocked.returncode == 2 and "refused or failed" in blocked.stderr
+    blocked = _guard(repo, tmp_path, ["err"] * 5)
+    assert blocked.returncode == 2 and "last 5 tool calls in a row were refused or failed" in blocked.stderr
+    assert "do not repeat the same action" in blocked.stderr
     assert _events(repo)[-1]["kind"] == "stop-denials" and _events(repo)[-1]["applied"] is True
 
-    recorded = call(repo, "loop-guard", payload, mode="shadow")
+    recorded = _guard(repo, tmp_path, ["err"] * 5, mode="shadow")
     assert recorded.returncode == 0
-    assert _events(repo)[-1]["applied"] is False and _events(repo)[-1]["detail"]["denials"] == 5
+    detail = _events(repo)[-1]["detail"]
+    assert _events(repo)[-1]["applied"] is False and detail["denials"] == 5 and detail["streak"] == 5
+
+
+def test_five_errors_separated_by_a_success_do_not_trigger_the_denial_budget(repo, tmp_path):
+    manifest(repo, verify=[])
+    result = _guard(repo, tmp_path, ["err", "err", "ok", "err", "err", "err"])
+    assert result.returncode == 0
+    assert not [e for e in _events(repo) if e["kind"] == "stop-denials"]
+
+
+def test_a_success_after_a_streak_resets_it(repo, tmp_path):
+    manifest(repo, verify=[])
+    assert _guard(repo, tmp_path, ["err"] * 4 + ["ok"]).returncode == 0
+    assert _guard(repo, tmp_path, ["err"] * 4 + ["ok"] + ["err"] * 4).returncode == 0
+    assert _guard(repo, tmp_path, ["err"] * 4 + ["ok"] + ["err"] * 5).returncode == 2
+
+
+def test_the_stop_gate_note_uses_the_longest_streak_even_after_a_later_success(repo, tmp_path):
+    manifest(repo, verify=[], mode="shadow")
+    path = tmp_path / "t.jsonl"
+    _results_turn(path, ["err"] * 5 + ["ok"])
+    call(repo, "stop-gate", {"session_id": "s25", "transcript_path": str(path), "cwd": str(repo)}, mode="shadow", zm_base=tmp_path / "zm")
+    notes = [e for e in _events(repo) if e["kind"] == "denial-budget"]
+    assert len(notes) == 1 and notes[0]["detail"] == {"denials": 5, "streak": 5, "budget": 5}
+
+    path2 = tmp_path / "t2.jsonl"
+    _results_turn(path2, ["err", "err", "ok", "err", "err", "err", "ok", "err", "err"])
+    call(repo, "stop-gate", {"session_id": "s26", "transcript_path": str(path2), "cwd": str(repo)}, mode="shadow", zm_base=tmp_path / "zm")
+    assert len([e for e in _events(repo) if e["kind"] == "denial-budget"]) == 1
 
 
 def test_pre_compact_records_the_compaction_without_changing_the_session(repo):

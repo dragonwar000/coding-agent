@@ -58,3 +58,50 @@ def test_damaged_lines_are_skipped_not_fatal(tmp_path):
 def test_missing_transcript_gives_an_empty_turn(tmp_path):
     turn = read_turn(tmp_path / "absent.jsonl", ("Write",))
     assert turn.prompt is None and turn.response == "" and turn.changes == {}
+
+
+def _call(identifier: str, name: str = "Bash") -> dict:
+    return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": identifier, "name": name, "input": {}}]}}
+
+
+def _result(*outcomes: tuple[str, bool]) -> dict:
+    blocks = [{"type": "tool_result", "tool_use_id": use_id, "is_error": failed} for use_id, failed in outcomes]
+    return {"type": "user", "message": {"role": "user", "content": blocks}}
+
+
+def test_denial_streak_resets_on_a_success_of_any_tool_and_the_longest_run_is_kept(tmp_path):
+    transcript = write(tmp_path / "t.jsonl", [
+        {"type": "user", "message": {"role": "user", "content": "go"}},
+        _call("a"), _result(("a", True)), _call("b", "Grep"), _result(("b", True)), _call("c", "Bash"), _result(("c", True)),
+        _call("d", "Read"), _result(("d", False)),
+        _call("e"), _result(("e", True)),
+    ])
+    turn = read_turn(transcript, ("Write",))
+    assert (turn.denials, turn.denial_streak, turn.max_denial_streak) == (4, 1, 3)
+
+
+def test_parallel_results_in_one_message_are_counted_in_order(tmp_path):
+    transcript = write(tmp_path / "t.jsonl", [
+        {"type": "user", "message": {"role": "user", "content": "go"}},
+        _call("a"), _call("b", "Read"), _call("c"),
+        _result(("a", True), ("b", False), ("c", True)),
+    ])
+    turn = read_turn(transcript, ())
+    assert (turn.denials, turn.denial_streak, turn.max_denial_streak) == (2, 1, 1)
+    transcript = write(tmp_path / "u.jsonl", [
+        {"type": "user", "message": {"role": "user", "content": "go"}},
+        _call("a"), _call("b", "Read"), _call("c"),
+        _result(("a", False), ("b", True), ("c", True)),
+    ])
+    turn = read_turn(transcript, ())
+    assert (turn.denial_streak, turn.max_denial_streak) == (2, 2)
+
+
+def test_a_new_prompt_starts_the_streak_over(tmp_path):
+    transcript = write(tmp_path / "t.jsonl", [
+        {"type": "user", "message": {"role": "user", "content": "first"}},
+        _call("a"), _result(("a", True)), _call("b"), _result(("b", True)),
+        {"type": "user", "message": {"role": "user", "content": "second"}},
+    ])
+    turn = read_turn(transcript, ())
+    assert (turn.denials, turn.denial_streak, turn.max_denial_streak) == (0, 0, 0)

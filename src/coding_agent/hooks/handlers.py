@@ -100,14 +100,14 @@ def loop_guard(ctx: Context) -> HookResult:
     data["calls_this_turn"] = calls
     state.save(ctx.root, ctx.session, data)
 
-    denials = _denials(ctx) if ctx.manifest.loop.max_denials_per_turn else 0
-    decision = decide_loop(ctx.manifest.loop, count, calls, denials)
+    denials, streak = _denials(ctx) if ctx.manifest.loop.max_denials_per_turn else (0, 0)
+    decision = decide_loop(ctx.manifest.loop, count, calls, streak)
     if decision is None:
         return HookResult()
     enforce = ctx.mode == "enforce"
-    ctx.note(guard="loop-guard", kind=decision, applied=enforce, detail={"tool": tool, "repeats": count, "calls_this_turn": calls, "denials": denials})
+    ctx.note(guard="loop-guard", kind=decision, applied=enforce, detail={"tool": tool, "repeats": count, "calls_this_turn": calls, "denials": denials, "streak": streak})
     if decision == "stop-denials" and enforce:
-        return HookResult(code=2, stderr=f"[loop-guard] {denials} tool calls in this turn were refused or failed. Stop retrying the refused action and report what is blocked.")
+        return HookResult(code=2, stderr=f"[loop-guard] The last {streak} tool calls in a row were refused or failed. Read those errors and change the approach, or report what is blocked; do not repeat the same action.")
     if decision.startswith("stop") and enforce:
         return HookResult(code=2, stderr=f"[loop-guard] {tool} has run {count} times with identical input this turn ({calls} tool calls). Change the approach or finish with the evidence already gathered.")
     if decision.startswith("remind") and enforce:
@@ -115,12 +115,13 @@ def loop_guard(ctx: Context) -> HookResult:
     return HookResult()
 
 
-def _denials(ctx: Context) -> int:
-    """Error tool results in the current turn, read from the transcript the host passes in the payload."""
+def _denials(ctx: Context) -> tuple[int, int]:
+    """Errored tool results in the current turn (total, and the run in a row at its end), read from the transcript in the payload."""
     path = ctx.payload.get("transcript_path")
     if not path or ctx.manifest is None:
-        return 0
-    return transcript.read_turn(_path(path), ctx.manifest.memory.change_tools).denials
+        return 0, 0
+    turn = transcript.read_turn(_path(path), ctx.manifest.memory.change_tools)
+    return turn.denials, turn.denial_streak
 
 
 def prompt_reset(ctx: Context) -> HookResult:
@@ -346,8 +347,9 @@ def stop_gate(ctx: Context) -> HookResult:
         if follow is not None:
             return follow
 
-    if manifest.loop.max_denials_per_turn and turn.denials >= manifest.loop.max_denials_per_turn:
-        ctx.note(guard="stop-gate", kind="denial-budget", applied=False, detail={"denials": turn.denials, "budget": manifest.loop.max_denials_per_turn})
+    if manifest.loop.max_denials_per_turn and turn.max_denial_streak >= manifest.loop.max_denials_per_turn:
+        ctx.note(guard="stop-gate", kind="denial-budget", applied=False,
+                 detail={"denials": turn.denials, "streak": turn.max_denial_streak, "budget": manifest.loop.max_denials_per_turn})
 
     _note_direct_changes(ctx, data)
     _remember(ctx, turn, verdict, lines)

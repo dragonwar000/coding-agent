@@ -27,6 +27,9 @@ class Turn:
     changes: dict[str, int] = field(default_factory=dict)
     # Tool calls in this turn whose result is an error: a user denial, a hook block, or a failed command.
     denials: int = 0
+    # Errored results in a row at the end of what was read (any successful tool result resets it), and the longest such run.
+    denial_streak: int = 0
+    max_denial_streak: int = 0
 
     def change_list(self) -> list[tuple[str, int]]:
         """Changed paths with the line of their latest successful change, in file order."""
@@ -79,12 +82,15 @@ def read_turn(path: Path, change_tools: tuple[str, ...]) -> Turn:
                 for block in results:
                     use_id = block.get("tool_use_id")
                     if use_id in pending and not block.get("is_error", False):
+                        turn.denial_streak = 0
                         name, file_path = pending.pop(use_id)
                         if name in tools and file_path:
                             turn.changes[file_path] = number
                     elif use_id in pending:
                         pending.pop(use_id)
                         turn.denials += 1
+                        turn.denial_streak += 1
+                        turn.max_denial_streak = max(turn.max_denial_streak, turn.denial_streak)
                 continue
             text = _text_of(content).strip()
             if text:
