@@ -177,6 +177,13 @@ def _failed(check: dict[str, Any]) -> bool:
     return check.get("exit") != 0 and not check.get("skipped")
 
 
+def _tail(output: str) -> str:
+    """The last `TAIL_CHARS` of `output`, led by one marker line saying how many characters were dropped; short output is unchanged."""
+    if len(output) <= TAIL_CHARS:
+        return output
+    return f"[output truncated: first {len(output) - TAIL_CHARS} chars dropped]\n{output[-TAIL_CHARS:]}"
+
+
 def _verify(commands: tuple[str, ...], cwd: str, timeout: int) -> list[dict[str, Any]]:
     """Run the verification commands in order and stop at the first failure. A timeout counts as a failure.
 
@@ -186,12 +193,12 @@ def _verify(commands: tuple[str, ...], cwd: str, timeout: int) -> list[dict[str,
     for command in commands:
         try:
             run = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
-            output = (run.stdout + run.stderr)[-TAIL_CHARS:]
+            output = _tail(run.stdout + run.stderr)
             checks.append({"command": command, "exit": run.returncode, "output": output})
             if run.returncode == PYTEST_NO_TESTS and PYTEST.search(command):
                 checks[-1]["skipped"] = True
         except subprocess.TimeoutExpired as error:
-            tail = ((error.stdout or b"").decode("utf-8", "replace") if isinstance(error.stdout, bytes) else (error.stdout or ""))[-TAIL_CHARS:]
+            tail = _tail((error.stdout or b"").decode("utf-8", "replace") if isinstance(error.stdout, bytes) else (error.stdout or ""))
             checks.append({"command": command, "exit": None, "output": tail + "\n[timed out]"})
         if _failed(checks[-1]):
             break

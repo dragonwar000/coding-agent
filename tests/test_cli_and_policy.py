@@ -72,6 +72,23 @@ def test_verify_timeout_counts_as_a_failed_check(tmp_path):
     assert checks[0]["exit"] is None and "timed out" in checks[0]["output"]
 
 
+def test_tail_marks_only_output_that_was_cut():
+    short = "x" * handlers.TAIL_CHARS
+    assert handlers._tail(short) == short
+    long = "a" * 1234 + "b" * handlers.TAIL_CHARS
+    marker, _, kept = handlers._tail(long).partition("\n")
+    assert marker == "[output truncated: first 1234 chars dropped]" and kept == "b" * handlers.TAIL_CHARS
+
+
+def test_verify_marks_a_long_output_and_a_long_timed_out_output(tmp_path):
+    long = py(f"print('a' * 3000 + 'END')")
+    out = handlers._verify((long,), cwd=str(tmp_path), timeout=10)[0]["output"]
+    assert out.startswith("[output truncated: first ") and out.rstrip().endswith("END")
+    slow = py("import sys, time; print('z' * 3000 + 'TAIL', flush=True); time.sleep(5)")
+    out = handlers._verify((slow,), cwd=str(tmp_path), timeout=2)[0]["output"]
+    assert out.startswith("[output truncated: first ") and out.endswith("[timed out]")
+
+
 def test_verify_stops_at_the_first_failure(tmp_path):
     ok, bad = py("raise SystemExit(0)"), py("raise SystemExit(1)")
     checks = handlers._verify((ok, bad, "echo never"), cwd=str(tmp_path), timeout=10)
