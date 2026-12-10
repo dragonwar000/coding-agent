@@ -102,4 +102,5 @@ def test_a_failing_fable_falls_back_to_the_suggested_option(repo):
     setup(repo, fable=True)
     done = call(repo, fake="timeout", **{autodecide.FABLE_FAKE_ENV: "error"})
     assert json.loads(done.stdout)["hookSpecificOutput"]["updatedInput"]["answers"] == {"Xoá nhánh cũ?": "Xoá (Recommended)"}
-    assert last_event(repo)["detail"]["by"] == "suggested"
+    detail = last_event(repo)["detail"]
+    assert detail["by"] == "suggested" and detail["fable"] == "fake error"

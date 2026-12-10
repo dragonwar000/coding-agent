@@ -979,7 +979,7 @@ git commit -m "feat(auto-decide): cua so dem nguoc tkinter"
 **Interfaces:**
 - Consumes (Task 2): `valid_answer`, `suggested`, `decide`, `NESTED_ENV`, `MULTI_SEP`, `AutoDecide.fable`, `AutoDecide.fable_timeout_s`; `transcript.read_turn(path: Path, change_tools: tuple[str, ...]) -> Turn` (`Turn.prompt`, `Turn.response`); `handlers._path(value) -> Path`.
 - Produces:
-  - `autodecide.FABLE_MODEL = "claude-fable-5-1"`, `autodecide.FABLE_FAKE_ENV = "CODING_AGENT_AUTODECIDE_FABLE_FAKE"` (giá trị = stdout giả của `claude`; `error` = lệnh lỗi), `autodecide.CONTEXT_CHARS = 4000`.
+  - `autodecide.FABLE_MODEL = "claude-fable-5-2"`, `autodecide.FABLE_FAKE_ENV = "CODING_AGENT_AUTODECIDE_FABLE_FAKE"` (giá trị = stdout giả của `claude`; `error` = lệnh lỗi), `autodecide.CONTEXT_CHARS = 4000`.
   - `autodecide.fable_prompt(questions: list[dict], context: str) -> str`
   - `autodecide.parse_fable(stdout: str) -> tuple[dict[str, str], str] | None`
   - `autodecide.ask_fable(questions: list[dict], context: str, timeout_s: int) -> tuple[dict[str, str], str] | None`
@@ -1043,7 +1043,7 @@ Mong đợi: FAIL — `AttributeError: module 'coding_agent.autodecide' has no a
 3a. `src/coding_agent/autodecide.py` — thêm `import shutil` và `import tempfile` vào khối import; thêm dưới `SENSITIVE = ...`:
 
 ```python
-FABLE_MODEL = "claude-fable-5-1"
+FABLE_MODEL = "claude-fable-5-2"
 FABLE_FAKE_ENV = "CODING_AGENT_AUTODECIDE_FABLE_FAKE"
 CONTEXT_CHARS = 4000
 ```
@@ -1151,7 +1151,7 @@ và trong `auto_decide` đổi `decision = autodecide.decide(tool_input, setting
 
 Chạy: `python -m pytest tests/test_auto_decide.py tests/test_auto_decide_hook.py -q` → Mong đợi: không có test nào fail.
 Chạy: `python -m pytest -q` → Mong đợi: không có test nào fail.
-Thử tay Fable (cần `claude` đã đăng nhập): `python -c "from coding_agent import autodecide as a; print(a.ask_fable([{'question':'Q','options':[{'label':'A'},{'label':'B'}]}], '', 90))"` với `PYTHONPATH=src` → Mong đợi: một tuple `({'Q': 'A' hoặc 'B'}, '<lý do>')`; `None` nghĩa là `claude` thiếu/lỗi — ghi lại stderr của lệnh `claude -p --model claude-fable-5-1 --output-format json` chạy tay để báo cáo.
+Thử tay Fable (cần `claude` đã đăng nhập): `python -c "from coding_agent import autodecide as a; print(a.ask_fable([{'question':'Q','options':[{'label':'A'},{'label':'B'}]}], '', 90))"` với `PYTHONPATH=src` → Mong đợi: một tuple `({'Q': 'A' hoặc 'B'}, '<lý do>')`; `None` nghĩa là `claude` thiếu/lỗi — ghi lại stderr của lệnh `claude -p --model claude-fable-5-2 --output-format json` chạy tay để báo cáo.
 
 - [ ] **Step 5: commit**
 
@@ -1250,7 +1250,7 @@ và thêm mục ngay trước `## Cài vào một dự án`:
 ## Auto-decide
 
 Khi bật, mỗi lần agent hỏi bạn bằng `AskUserQuestion`, câu hỏi hiện trong một cửa sổ nhỏ có đồng hồ đếm ngược.
-Bạn chọn trong thời gian chờ thì agent dùng câu trả lời của bạn. Hết giờ thì Fable (`claude-fable-5-1`) chọn một
+Bạn chọn trong thời gian chờ thì agent dùng câu trả lời của bạn. Hết giờ thì Fable (`claude-fable-5-2`) chọn một
 phương án trong danh sách; Fable lỗi hoặc tắt thì dùng phương án agent gợi ý (nhãn có `(Recommended)`, không có thì
 phương án đầu). Câu hỏi về xoá, ghi đè, commit/push cũng được tự chọn, và được gắn cờ `sensitive` trong
 `.coding-agent/events.jsonl`. Đóng cửa sổ thì câu hỏi quay về terminal như thường. Hộp xin quyền của

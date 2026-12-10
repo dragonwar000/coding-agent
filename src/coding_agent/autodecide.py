@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from coding_agent import state
+from coding_agent import evaluator, state
 from coding_agent.manifest import AutoDecide, ManifestError, auto_decide_from, load
 
 STATE_FILE = Path(".coding-agent") / "state" / "auto-decide.json"
@@ -35,7 +35,8 @@ SENSITIVE = re.compile(
     r"xoá|xóa|\bxoa\b|delete|remove|\brm\b|ghi đè|overwrite|force|commit|push|merge|deploy|publish|gửi|\bsend\b|drop|reset|discard",
     re.IGNORECASE,
 )
-FABLE_MODEL = "claude-fable-5-1"
+# Set for Claude Fable 5.2; re-check this ID at the next model release.
+FABLE_MODEL = "claude-fable-5-2"
 FABLE_FAKE_ENV = "CODING_AGENT_AUTODECIDE_FABLE_FAKE"
 CONTEXT_CHARS = 4000
 
@@ -316,31 +317,43 @@ def parse_fable(stdout: str) -> tuple[dict[str, str], str] | None:
     return {str(k): str(v) for k, v in data["answers"].items()}, str(data.get("reason") or "")[:300]
 
 
-def ask_fable(questions: list[dict[str, Any]], context: str, timeout_s: int) -> tuple[dict[str, str], str] | None:
-    """Fable's answers and reason, or None when `claude` is missing, fails, times out or answers outside the options."""
+@dataclass(frozen=True)
+class FableResult:
+    """What a Fable call gave: `picked` (answers, reason) when usable, else `failure` says why; `cost_usd` when the envelope had it."""
+
+    picked: tuple[dict[str, str], str] | None = None
+    failure: str | None = None
+    cost_usd: float | None = None
+
+
+def ask_fable(questions: list[dict[str, Any]], context: str, timeout_s: int) -> FableResult:
+    """Fable's answers and reason, or the reason it gave none: `claude` missing, not started, timed out, exited non-zero or an unusable answer."""
     fake = os.environ.get(FABLE_FAKE_ENV)
     if fake is not None:
         if fake == "error":
-            return None
+            return FableResult(failure="fake error")
         stdout = fake
     else:
         claude = shutil.which("claude")
         if claude is None:
-            return None
+            return FableResult(failure="not found")
         try:
             # Run outside the project so its hooks do not load; NESTED_ENV keeps auto-decide out of Fable's own session.
             done = subprocess.run([claude, "-p", "--model", FABLE_MODEL, "--output-format", "json"],
                                   input=fable_prompt(questions, context), capture_output=True, text=True, encoding="utf-8",
                                   timeout=timeout_s, cwd=tempfile.gettempdir(), env={**os.environ, NESTED_ENV: "1"}, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
+        except subprocess.TimeoutExpired:
+            return FableResult(failure="timed out")
+        except OSError:
+            return FableResult(failure="could not start")
         if done.returncode != 0:
-            return None
+            return FableResult(failure=f"exited {done.returncode}", cost_usd=evaluator._cost(done.stdout))
         stdout = done.stdout
+    cost = evaluator._cost(stdout)
     parsed = parse_fable(stdout)
     if parsed is None or not valid_answer(questions, parsed[0]):
-        return None
-    return parsed
+        return FableResult(failure="unusable answer", cost_usd=cost)
+    return FableResult(picked=parsed, cost_usd=cost)
 
 
 def decide(tool_input: dict[str, Any], settings: AutoDecide, context: str = "") -> Decision:
@@ -356,11 +369,16 @@ def decide(tool_input: dict[str, Any], settings: AutoDecide, context: str = "") 
         note = "[auto-decide] Người dùng đã trả lời trong cửa sổ auto-decide."
         return Decision(reply.answers, "user", note, {"questions": asked, "answers": reply.answers, "by": "user"})
     answers, by, reason = suggested(questions), "suggested", ""
+    fable_detail: dict[str, Any] = {}
     if settings.fable:
-        picked = ask_fable(questions, context, settings.fable_timeout_s)
-        if picked is not None:
-            answers, reason = picked
+        result = ask_fable(questions, context, settings.fable_timeout_s)
+        if result.picked is not None:
+            answers, reason = result.picked
             by = "fable"
+        else:
+            fable_detail["fable"] = result.failure
+        if result.cost_usd is not None:
+            fable_detail["cost_usd"] = result.cost_usd
     sensitive = is_sensitive(questions)
     chosen = "; ".join(f"{question} → {answer}" for question, answer in answers.items())
     who = "Fable" if by == "fable" else "gợi ý của agent"
@@ -368,7 +386,7 @@ def decide(tool_input: dict[str, Any], settings: AutoDecide, context: str = "") 
             f"(người chọn: {who}{'; lý do: ' + reason if reason else ''}){' [sensitive]' if sensitive else ''}. "
             "Hãy báo lại lựa chọn này cho người dùng.")
     detail = {"questions": asked, "answers": answers, "by": by, "waited_s": settings.timeout_s,
-              "sensitive": sensitive, "reason": reason}
+              "sensitive": sensitive, "reason": reason, **fable_detail}
     return Decision(answers, by, note, detail)
 
 

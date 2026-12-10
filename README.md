@@ -63,10 +63,10 @@ không cần Orca thật.
 ## Auto-decide
 
 Khi bật, mỗi lần agent hỏi bạn bằng `AskUserQuestion`, câu hỏi hiện trong một cửa sổ nhỏ có đồng hồ đếm ngược.
-Bạn chọn trong thời gian chờ thì agent dùng câu trả lời của bạn. Hết giờ thì Fable (`claude-fable-5-1`) chọn một
+Bạn chọn trong thời gian chờ thì agent dùng câu trả lời của bạn. Hết giờ thì Fable (`claude-fable-5-2`) chọn một
 phương án trong danh sách; Fable lỗi hoặc tắt thì dùng phương án agent gợi ý (nhãn có `(Recommended)`, không có thì
 phương án đầu). Câu hỏi về xoá, ghi đè, commit/push cũng được tự chọn, và được gắn cờ `sensitive` trong
-`.coding-agent/events.jsonl`. Đóng cửa sổ thì câu hỏi quay về terminal như thường. Hộp xin quyền của
+`.coding-agent/events.jsonl`. Khi Fable bật mà không dùng được, `detail` ghi lý do ở khoá `fable` (`not found`, `could not start`, `timed out`, `exited N`, `unusable answer`); khi `claude` trả chi phí thì `detail.cost_usd` ghi lại. Đóng cửa sổ thì câu hỏi quay về terminal như thường. Hộp xin quyền của
 `coordinator-guard` không bao giờ được tự trả lời.
 
 ```sh

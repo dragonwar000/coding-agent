@@ -143,9 +143,75 @@ def test_parse_fable_reads_the_claude_json_envelope():
 
 def test_ask_fable_refuses_a_label_outside_the_list(monkeypatch):
     monkeypatch.setenv(autodecide.FABLE_FAKE_ENV, json.dumps({"result": '{"answers": {"Dùng thư viện nào?": "aiohttp"}, "reason": "x"}'}))
-    assert autodecide.ask_fable(CLEAN, "", 30) is None
+    result = autodecide.ask_fable(CLEAN, "", 30)
+    assert result.picked is None and result.failure == "unusable answer"
     monkeypatch.setenv(autodecide.FABLE_FAKE_ENV, "error")
-    assert autodecide.ask_fable(CLEAN, "", 30) is None
+    result = autodecide.ask_fable(CLEAN, "", 30)
+    assert result.picked is None and result.failure == "fake error"
+
+
+def test_ask_fable_gives_the_answer_without_a_failure(monkeypatch):
+    monkeypatch.setenv(autodecide.FABLE_FAKE_ENV, json.dumps({"result": '{"answers": {"Dùng thư viện nào?": "requests"}, "reason": "x"}'}))
+    result = autodecide.ask_fable(CLEAN, "", 30)
+    assert result.picked == ({"Dùng thư viện nào?": "requests"}, "x") and result.failure is None and result.cost_usd is None
+
+
+def _real_call(monkeypatch, run):
+    monkeypatch.delenv(autodecide.FABLE_FAKE_ENV, raising=False)
+    monkeypatch.setattr(autodecide.shutil, "which", lambda name: "/bin/claude")
+    monkeypatch.setattr(autodecide.subprocess, "run", run)
+    return autodecide.ask_fable(CLEAN, "", 30)
+
+
+def test_ask_fable_names_a_missing_binary(monkeypatch):
+    monkeypatch.delenv(autodecide.FABLE_FAKE_ENV, raising=False)
+    monkeypatch.setenv("PATH", "")
+    assert autodecide.ask_fable(CLEAN, "", 30).failure == "not found"
+
+
+def test_ask_fable_names_a_timeout_a_start_failure_and_a_bad_exit(monkeypatch):
+    def timeout(*a, **k):
+        raise subprocess.TimeoutExpired("claude", 30)
+
+    def cannot_start(*a, **k):
+        raise OSError("boom")
+
+    assert _real_call(monkeypatch, timeout).failure == "timed out"
+    assert _real_call(monkeypatch, cannot_start).failure == "could not start"
+    bad = _real_call(monkeypatch, lambda *a, **k: subprocess.CompletedProcess(a[0], 1, stdout="", stderr="x"))
+    assert bad.picked is None and bad.failure == "exited 1" and bad.cost_usd is None
+
+
+@pytest.mark.parametrize("cost, expected", [(0.0123, 0.0123), (3, 3.0), (None, None), ("0.5", None), (True, None)])
+def test_ask_fable_reads_the_cost_of_the_envelope(monkeypatch, cost, expected):
+    envelope = {"result": '{"answers": {"Dùng thư viện nào?": "requests"}, "reason": "x"}'}
+    if cost is not None:
+        envelope["total_cost_usd"] = cost
+    done = lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=json.dumps(envelope), stderr="")
+    result = _real_call(monkeypatch, done)
+    assert result.picked is not None and result.cost_usd == expected
+
+
+def test_the_cost_is_kept_when_the_answer_is_unusable(monkeypatch):
+    done = lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=json.dumps({"result": "không json", "total_cost_usd": 0.02}), stderr="")
+    result = _real_call(monkeypatch, done)
+    assert result.failure == "unusable answer" and result.cost_usd == 0.02
+
+
+def test_decide_records_why_fable_was_not_used_and_what_it_cost(monkeypatch):
+    monkeypatch.setattr(autodecide, "ask_window", lambda q, t: autodecide.Reply("timeout"))
+    settings = AutoDecide(enabled=True, timeout_s=10, fable=True, fable_timeout_s=5)
+    tool_input = {"questions": CLEAN}
+    monkeypatch.setattr(autodecide, "ask_fable", lambda *a: autodecide.FableResult(failure="timed out"))
+    detail = autodecide.decide(tool_input, settings).detail
+    assert detail["by"] == "suggested" and detail["fable"] == "timed out" and "cost_usd" not in detail
+    monkeypatch.setattr(autodecide, "ask_fable", lambda *a: autodecide.FableResult(failure="unusable answer", cost_usd=0.02))
+    detail = autodecide.decide(tool_input, settings).detail
+    assert detail["fable"] == "unusable answer" and detail["cost_usd"] == 0.02
+    picked = ({"Dùng thư viện nào?": "requests"}, "x")
+    monkeypatch.setattr(autodecide, "ask_fable", lambda *a: autodecide.FableResult(picked=picked, cost_usd=0.01))
+    detail = autodecide.decide(tool_input, settings).detail
+    assert detail["by"] == "fable" and "fable" not in detail and detail["cost_usd"] == 0.01
 
 
 def test_the_prompt_lists_the_options_and_the_context():

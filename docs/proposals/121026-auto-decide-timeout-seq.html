@@ -94,7 +94,7 @@ const TASKS = [
  {id:"T8",title:"Fable chọn khi hết giờ",agent:"claude",
   parts:["Hook","claude -p (Fable)","autodecide.valid_answer","suggested()"],
   steps:[[0,1,"câu hỏi + lựa chọn + ngữ cảnh lượt","add"],[1,0,"{nhãn, lý do}","add"],[0,2,"nhãn có trong danh sách?","add"],[2,0,"hợp lệ → dùng lựa chọn của Fable","add"],[0,3,"lỗi / quá 90s / nhãn lạ → phương án gợi ý","block"]],
-  prose:["Khi hết thời gian chờ, hook không chọn máy móc ngay mà hỏi model Fable (<code>claude-fable-5-1</code>) qua Claude Code chạy headless: <code>claude -p --model claude-fable-5-1 --output-format json</code>. Cách này dùng phiên đăng nhập sẵn của user, không cần API key và không thêm thư viện.",
+  prose:["Khi hết thời gian chờ, hook không chọn máy móc ngay mà hỏi model Fable (<code>claude-fable-5-2</code>) qua Claude Code chạy headless: <code>claude -p --model claude-fable-5-2 --output-format json</code>. Cách này dùng phiên đăng nhập sẵn của user, không cần API key và không thêm thư viện.",
    "Prompt gửi Fable gồm câu hỏi, các lựa chọn, prompt gần nhất của user và phần cuối lượt hiện tại lấy từ transcript, và chỉ cho phép trả một nhãn có trong danh sách kèm một câu lý do. Lý do này đi vào ghi chú cho agent và event <code>auto-decided</code>, để user biết vì sao lựa chọn đó được chọn.",
    "<span class='risk'>Nếu Fable lỗi, quá 90 giây, lệnh <code>claude</code> không có trên PATH, hoặc trả nhãn ngoài danh sách, hook dùng phương án được agent gợi ý. User có thể tắt hẳn Fable bằng <code>--no-fable</code>.</span>"]},
  {id:"T4",title:"Cửa sổ đếm ngược",agent:"claude",
