@@ -28,6 +28,8 @@ WRITE_TOOLS_FOR_LOOP = ("Write", "Edit", "MultiEdit", "Bash")
 TAIL_CHARS = 2000
 RESTORE_PROMPTS = 3
 RESTORE_CHARS = 1000
+# Stored "prompts" that the host generates, not the user: Claude Code delivers a finished background task as a user turn starting with this tag.
+HARNESS_PROMPT_MARKERS = ("<task-notification>",)
 # pytest exits 5 when it collected no test: nothing was checked, so that command is `skipped`, never a failure.
 PYTEST = re.compile(r"\bpytest\b")
 PYTEST_NO_TESTS = 5
@@ -122,6 +124,12 @@ def _denials(ctx: Context) -> tuple[int, int]:
         return 0, 0
     turn = transcript.read_turn(_path(path), ctx.manifest.memory.change_tools)
     return turn.denials, turn.denial_streak
+
+
+def _user_prompts(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Stored prompts the user typed: entries with text, minus the host's own notifications (HARNESS_PROMPT_MARKERS)."""
+    return [p for p in (data.get("prompts") or []) if isinstance(p, dict) and p.get("text")
+            and not str(p["text"]).lstrip().startswith(HARNESS_PROMPT_MARKERS)]
 
 
 def prompt_reset(ctx: Context) -> HookResult:
@@ -401,7 +409,7 @@ def _evaluate(ctx: Context, turn: transcript.Turn, data: dict[str, Any], checks:
                       session=ctx.session, detail={"rounds": rounds})
         return None
     passed = [str(check["command"]) for check in checks if check.get("exit") == 0]
-    prompts = [p for p in (data.get("prompts") or []) if isinstance(p, dict) and p.get("text")]
+    prompts = _user_prompts(data)
     request = str(prompts[-1]["text"]) if prompts else turn.prompt
     judgement = evaluator.judge(config, ctx.root, request, passed)
     if judgement.report is None:
@@ -469,7 +477,7 @@ def session_restore(ctx: Context) -> HookResult:
     """After a compaction, put the most recent prompts back into the new context (FR-022 restore)."""
     if ctx.payload.get("source") != "compact":
         return HookResult()
-    prompts = [str(p.get("text", ""))[:RESTORE_CHARS] for p in (state.load(ctx.root, ctx.session).get("prompts") or [])[-RESTORE_PROMPTS:] if isinstance(p, dict)]
+    prompts = [str(p["text"])[:RESTORE_CHARS] for p in _user_prompts(state.load(ctx.root, ctx.session))[-RESTORE_PROMPTS:]]
     if not prompts:
         ctx.note(guard="session-restore", kind="nothing-to-restore", applied=False)
         return HookResult()

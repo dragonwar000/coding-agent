@@ -141,6 +141,17 @@ def test_enforce_continues_an_unmet_turn_up_to_the_budget(repo, tmp_path):
     assert state.load(repo, "e1")["evaluator_rounds"] == 0
 
 
+def test_the_evaluator_is_given_the_last_real_prompt_not_a_host_notification(repo, tmp_path):
+    manifest(repo, mode="shadow")
+    fake = fake_claude(tmp_path, report("ok", crit("c1", True)))
+    for text in ("Make the feature work", "<task-notification>\n<task-id>b1</task-id>"):
+        assert hook(repo, tmp_path, "prompt-reset", {"session_id": "e7", "prompt": text}, fake).returncode == 0
+    assert hook(repo, tmp_path, "stop-gate", {"session_id": "e7", "cwd": str(repo)}, fake).returncode == 0
+    (call,) = calls(tmp_path)
+    request = call["stdin"].split("<request>")[1].split("</request>")[0]
+    assert "Make the feature work" in request and "task-notification" not in request
+
+
 def test_grounding_enforce_blocks_an_ok_without_resolvable_evidence(repo, tmp_path):
     manifest(repo, grounding="enforce")
     (repo / "feature.py").write_text("ok\n", encoding="utf-8")

@@ -280,6 +280,23 @@ def test_session_restore_puts_the_recent_prompts_back_after_a_compaction(repo):
     assert startup.stdout == ""
 
 
+def test_session_restore_skips_host_notifications_and_keeps_the_real_prompts(repo):
+    manifest(repo, verify=[])
+    for text in ("Sửa bảng giá", "<task-notification>\n<task-id>x</task-id>", "  <task-notification>done", "Thêm test cho nó"):
+        call(repo, "prompt-reset", {"session_id": "s27", "prompt": text, "cwd": str(repo)}, mode="shadow")
+    restored = call(repo, "session-restore", {"session_id": "s27", "cwd": str(repo), "source": "compact"}, mode="shadow")
+    context = json.loads(restored.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "- Sửa bảng giá" in context and "- Thêm test cho nó" in context and "task-notification" not in context
+    assert _events(repo)[-1]["detail"] == {"prompts": 2}
+
+
+def test_session_restore_with_only_notifications_has_nothing_to_restore(repo):
+    manifest(repo, verify=[])
+    call(repo, "prompt-reset", {"session_id": "s28", "prompt": "<task-notification>done", "cwd": str(repo)}, mode="shadow")
+    restored = call(repo, "session-restore", {"session_id": "s28", "cwd": str(repo), "source": "compact"}, mode="shadow")
+    assert restored.stdout == "" and _events(repo)[-1]["kind"] == "nothing-to-restore"
+
+
 def test_orca_guard_in_shadow_reports_an_invalid_status_and_lets_it_through(repo):
     manifest(repo, verify=[])
     payload = {"session_id": "s26", "cwd": str(repo), "tool_name": "Bash",
