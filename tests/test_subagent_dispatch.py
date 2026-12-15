@@ -497,6 +497,13 @@ def test_both_contracts_plan_for_quality_not_time():
         assert text.count(coordinator.QUALITY_RULE) == 1
 
 
+def test_both_contracts_make_the_coordinator_clarify_before_planning():
+    for text in (coordinator.contract("src", dispatch="subagent"), coordinator.contract("src")):
+        assert "- " + coordinator.CLARIFY_RULE in text
+        assert text.count(coordinator.CLARIFY_RULE) == 1
+        assert text.index(coordinator.CLARIFY_RULE) < text.index(coordinator.QUALITY_RULE)
+
+
 def test_the_orca_contract_is_unchanged_by_default():
     assert coordinator.contract("src") == coordinator.contract("src", dispatch="orca")
     assert "worker Orca" in coordinator.contract("src") and "dispatch: subagent" not in coordinator.contract("src")

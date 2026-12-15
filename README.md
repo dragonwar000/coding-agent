@@ -587,6 +587,10 @@ Hợp đồng in ở đầu phiên coordinator có các luật sau (cả hai mod
 - **Lập kế hoạch vì chất lượng, không vì thời gian.** Không cân nhắc việc làm xong nhanh hay chậm; không cắt phạm vi,
   bỏ test, chọn cách yếu hơn hay gộp bước chỉ để xong sớm; chưa chắc thì chọn model mạnh hơn. Không ghi ước lượng
   thời gian vào plan và không đưa phương án "nhanh" cho người dùng như thể nó tốt hơn vì nhanh.
+- **Làm rõ yêu cầu là việc của coordinator.** Yêu cầu có hơn một cách hiểu, thiếu thông tin repo không trả lời được, hoặc
+  một giả định sai sẽ đổi hẳn kết quả → dừng và hỏi người dùng, nêu các cách hiểu; điều tự kiểm được trong repo thì
+  không hỏi, giả định tự chọn thì nói rõ. Đề bài giao đi phải hết mơ hồ; người nhận việc gặp điểm chưa rõ thì không đoán
+  và không hỏi người dùng, dừng phần đó và báo lại cho coordinator.
 
 ```sh
 python3 -m coding_agent.cli delegate --title "..." --spec "..." --model sonnet|opus [--agent claude|codex] [--verify CMD]

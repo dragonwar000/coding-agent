@@ -325,6 +325,14 @@ HOW = (
     "(3) `python3 -m coding_agent.cli plan-apply .coding-agent/plan.yaml`; "
     "(4) `python3 -m coding_agent.cli plan-next .coding-agent/plan.yaml`. Xem graph: `plan-status`."
 )
+CLARIFY_RULE = (
+    "Làm rõ yêu cầu là việc của bạn, không phải của người nhận việc. "
+    "Trước khi lập kế hoạch hay giao việc: nếu yêu cầu có hơn một cách hiểu, thiếu thông tin mà repo không trả lời được, "
+    "hoặc một giả định sai sẽ đổi hẳn kết quả, thì dừng và hỏi người dùng, nêu các cách hiểu thay vì lặng lẽ chọn một. "
+    "Điều tự kiểm được trong repo thì tự kiểm, không hỏi; giả định bạn tự chọn thì nói rõ với người dùng. "
+    "Đề bài giao đi phải hết chỗ mơ hồ, và ghi trong đề bài: gặp điểm chưa rõ thì người nhận việc không đoán và không hỏi người dùng, "
+    "dừng phần đó và báo lại cho bạn; bạn quyết hoặc hỏi người dùng rồi giao tiếp."
+)
 QUALITY_RULE = (
     "Khi lập kế hoạch, không cân nhắc việc làm xong nhanh hay chậm: thời gian hoàn thành không phải tiêu chí, chất lượng kết quả là tiêu chí duy nhất. "
     "Không cắt phạm vi, bỏ kiểm chứng hay test, chọn cách yếu hơn, hay gộp các bước lại chỉ để xong sớm; chia bao nhiêu node thì kết quả đúng cần bấy nhiêu, chưa chắc thì chọn model mạnh hơn. "
@@ -499,6 +507,7 @@ def subagent_contract(auto_decide: bool = False) -> str:
         "- Subagent dùng chung working tree với bạn, KHÔNG có cách ly: các subagent chạy song song không được đụng cùng file. Việc có thể đụng nhau thì chạy lần lượt, hoặc đặt `isolation: \"worktree\"` trên tool Agent khi có; subagent đó làm trên nhánh riêng và bạn phải gộp nhánh đó lại.",
         "- Mỗi lần gọi Agent: `description` ngắn nói rõ việc, `prompt` đủ ngữ cảnh vì subagent không thấy hội thoại, và `model`: `sonnet` cho việc máy móc hoặc spec rõ, `opus` cho việc khó hoặc rủi ro cao (bảo mật, concurrency, migrate dữ liệu, kiến trúc, debug mơ hồ). Chưa chắc thì `opus`.",
         "- Graph vẫn dùng được: ghi plan vào .coding-agent/plan.yaml, `python3 -m coding_agent.cli plan-next .coding-agent/plan.yaml` in các node sẵn sàng kèm spec. Giao mỗi node cho một subagent với `description` bắt đầu bằng `<node id>:`; sổ subagent dùng tiền tố đó để biết node đang chạy hay đã xong. Xem graph: `plan-status`.",
+        "- " + CLARIFY_RULE,
         "- " + QUALITY_RULE,
         "- Bạn kiểm kết quả trước khi nói với người dùng là xong: đọc diff và chạy test hợp với việc đó. Lời báo của subagent chưa phải bằng chứng. Việc chưa đạt thì giao lại.",
         "- Bảng việc liệt kê subagent đang mở và tuổi của chúng, đánh dấu cái quá hạn (`CODING_AGENT_SUBAGENT_MINUTES`, mặc định 30, `off` để tắt). Gặp dấu đó thì kiểm hoặc dừng nó. Subagent 'mất dấu' là phiên của nó đã kết thúc: đọc diff rồi giao lại phần chưa xong.",
@@ -527,6 +536,7 @@ def contract(python_src: str, auto_decide: bool = False, dispatch: str = "orca")
         "- " + MODEL_RULE,
         "- Folder project (root không phải repo git, chứa nhiều repo con): mọi lệnh delegate phải có `--repo <đường dẫn repo>`, và mỗi node trong plan đặt `repo:`. Worker tách nhánh từ HEAD của repo đó; đổi bằng `--base-branch` / `base:`.",
         "- " + HOW + " Chỉ node đã xong hết phụ thuộc mới được giao.",
+        "- " + CLARIFY_RULE,
         "- " + QUALITY_RULE,
         "- `title` của mỗi node là tóm tắt việc cần làm, ngắn và súc tích, khoảng 3 đến 6 từ, không tiền tố chung. Nó thành tên worktree, tên nhánh (cắt ở 40 ký tự, bỏ dấu) và nhãn của worker trong Orca. Chi tiết để trong `spec`.",
         "- Khi bảng việc ghi 'worker vừa báo': kiểm kết quả, gộp nhánh nếu đạt, rồi `inbox --ack --task-id <id>` cho đúng task vừa gộp (không ack cả hộp thư: báo cáo chưa xem sẽ mất khỏi bảng), rồi `plan-next`.",
